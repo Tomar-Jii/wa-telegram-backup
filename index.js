@@ -21,18 +21,25 @@ const OWNER_CHAT_ID = String(process.env.OWNER_CHAT_ID);
 const MONGO_URI = process.env.MONGO_URI;
 const PORT = process.env.PORT || 3000;
 
-// Render Web Service ke liye Health Check Server
+// Web service health-check server
 const app = express();
 app.get('/', (req, res) => res.send('WhatsApp-Telegram Sync is Active!'));
 app.listen(PORT, () => console.log(`HTTP server running on port ${PORT}`));
 
+// Telegram bot with polling error suppression
 const bot = new TelegramBot(TELEGRAM_BOT_TOKEN, { polling: true });
+bot.on('polling_error', (error) => {
+    // Conflict error ignore karein agar restart ho raha ho
+    if (!error.message.includes('409 Conflict')) {
+        console.error('Telegram Polling Error:', error.message);
+    }
+});
 
 let sock = null;
 let mongoClient = null;
 let settingsCollection = null;
 let sessionCollection = null;
-let targetJid = null;
+let targetNumber = null; // Clean numeric digits e.g. "917869851658"
 let authState = null;
 let saveCredsHandler = null;
 let clearSessionHandler = null;
@@ -41,31 +48,29 @@ function isOwner(msg) {
     return String(msg.chat.id) === OWNER_CHAT_ID;
 }
 
-function formatToJid(number) {
-    const cleaned = number.replace(/\D/g, '');
-    return `${cleaned}@s.whatsapp.net`;
+function cleanDigits(num) {
+    return String(num || '').replace(/\D/g, '');
 }
 
-// Telegram Menu / Commands
+// Telegram commands
 bot.onText(/\/start/, (msg) => {
     if (!isOwner(msg)) return;
     bot.sendMessage(
         OWNER_CHAT_ID,
-        `🤖 *WhatsApp Backup Bot Active*\n\n` +
-        `• \`/pair 91XXXXXXXXXX\` - WhatsApp Pairing Code generate karein\n` +
-        `• \`/target 91XXXXXXXXXX\` - Target dost ka number set karein\n` +
+        `🤖 *WhatsApp Sync Bot (Render 24/7)*\n\n` +
+        `• \`/pair 91XXXXXXXXXX\` - WhatsApp Pairing Code lein\n` +
+        `• \`/target 91XXXXXXXXXX\` - Target set karein\n` +
         `• \`/untarget\` - Target hatayein\n` +
-        `• \`/status\` - Status check karein\n` +
-        `• \`/logout\` - Purana session delete karke naya login karein`,
+        `• \`/status\` - Connection status check karein\n` +
+        `• \`/logout\` - WhatsApp logout karein`,
         { parse_mode: 'Markdown' }
     );
 });
 
-// Pairing Code Command
 bot.onText(/\/pair (.+)/, async (msg, match) => {
     if (!isOwner(msg)) return;
+    const rawNumber = cleanDigits(match[1]);
 
-    const rawNumber = match[1].replace(/\D/g, '');
     if (!rawNumber || rawNumber.length < 10) {
         return bot.sendMessage(OWNER_CHAT_ID, '❌ Sahi number dalein country code ke sath (e.g. `/pair 919876543210`)', { parse_mode: 'Markdown' });
     }
@@ -73,7 +78,7 @@ bot.onText(/\/pair (.+)/, async (msg, match) => {
     if (sock?.user) {
         return bot.sendMessage(
             OWNER_CHAT_ID,
-            `⚠️ Aap pehle se \`${sock.user.id.split(':')[0]}\` se connected hain!\nNaya number link karne ke liye pehle \`/logout\` karein.`,
+            `⚠️ Bot pehle se \`${sock.user.id.split(':')[0]}\` se connected hai!\nNaya link karne ke liye pehle \`/logout\` karein.`,
             { parse_mode: 'Markdown' }
         );
     }
@@ -81,10 +86,7 @@ bot.onText(/\/pair (.+)/, async (msg, match) => {
     bot.sendMessage(OWNER_CHAT_ID, `⏳ Number \`${rawNumber}\` ke liye pairing code generate ho raha hai...`, { parse_mode: 'Markdown' });
 
     try {
-        // Pairing code request karne se pehle fresh connection check
-        if (!sock) {
-            await connectWhatsApp();
-        }
+        if (!sock) await connectWhatsApp();
 
         setTimeout(async () => {
             try {
@@ -93,59 +95,54 @@ bot.onText(/\/pair (.+)/, async (msg, match) => {
 
                 bot.sendMessage(
                     OWNER_CHAT_ID,
-                    `🔢 *Aapka WhatsApp Pairing Code:*\n\n` +
+                    `🔢 *Aapka Pairing Code:*\n\n` +
                     `👉 \`${code}\` 👈\n\n` +
-                    `*Steps to Link:*\n` +
-                    `1. Phone me WhatsApp open karein\n` +
-                    `2. Top Right 3 dots $\\rightarrow$ *Linked Devices*\n` +
-                    `3. *Link a Device* par tap karein\n` +
-                    `4. Niche *"Link with phone number instead"* chunein\n` +
-                    `5. Upar diya gaya code enter karein.`,
+                    `*Steps:*\n` +
+                    `1. WhatsApp > 3 Dots > Linked Devices > Link a Device\n` +
+                    `2. Niche *"Link with phone number instead"* chunein\n` +
+                    `3. Code daalein.`,
                     { parse_mode: 'Markdown' }
                 );
             } catch (err) {
-                console.error('Pairing Code error:', err);
-                bot.sendMessage(OWNER_CHAT_ID, `❌ Pairing code nahi ban paya: ${err.message}\nThodi der baad dobara koshish karein.`);
+                console.error('Pairing Error:', err);
+                bot.sendMessage(OWNER_CHAT_ID, `❌ Pairing code error: ${err.message}`);
             }
         }, 3000);
-
     } catch (e) {
         bot.sendMessage(OWNER_CHAT_ID, `❌ Error: ${e.message}`);
     }
 });
 
-// Target set command
 bot.onText(/\/target (.+)/, async (msg, match) => {
     if (!isOwner(msg)) return;
-    const input = match[1].trim();
-    targetJid = formatToJid(input);
+    targetNumber = cleanDigits(match[1]);
 
     await settingsCollection.updateOne(
         { _id: 'target_setting' },
-        { $set: { targetJid } },
+        { $set: { targetNumber } },
         { upsert: true }
     );
 
-    bot.sendMessage(OWNER_CHAT_ID, `✅ *Target Set:* \`${targetJid.replace('@s.whatsapp.net', '')}\``, { parse_mode: 'Markdown' });
+    bot.sendMessage(OWNER_CHAT_ID, `✅ *Target Set:* \`${targetNumber}\``, { parse_mode: 'Markdown' });
 });
 
 bot.onText(/\/untarget/, async (msg) => {
     if (!isOwner(msg)) return;
-    targetJid = null;
+    targetNumber = null;
     await settingsCollection.deleteOne({ _id: 'target_setting' });
-    bot.sendMessage(OWNER_CHAT_ID, `❌ *Target Removed.* Ab koi message forward nahi hoga.`);
+    bot.sendMessage(OWNER_CHAT_ID, `❌ *Target Removed.* Message forwarding paused.`);
 });
 
 bot.onText(/\/status/, (msg) => {
     if (!isOwner(msg)) return;
-    const currentTarget = targetJid ? `\`${targetJid.replace('@s.whatsapp.net', '')}\`` : '_None (Use /target)_';
+    const currentTarget = targetNumber ? `\`${targetNumber}\`` : '_None (Use /target)_';
     const waStatus = sock?.user ? `Connected as \`${sock.user.id.split(':')[0]}\`` : 'Connecting / Disconnected';
-    bot.sendMessage(OWNER_CHAT_ID, `📊 *Status:*\nWhatsApp: ${waStatus}\nTarget: ${currentTarget}`, { parse_mode: 'Markdown' });
+    bot.sendMessage(OWNER_CHAT_ID, `📊 *Status:*\nWhatsApp: ${waStatus}\nTarget:${currentTarget}`, { parse_mode: 'Markdown' });
 });
 
 bot.onText(/\/logout/, async (msg) => {
     if (!isOwner(msg)) return;
-    bot.sendMessage(OWNER_CHAT_ID, 'Clearing session & logging out...');
+    bot.sendMessage(OWNER_CHAT_ID, 'Logging out & wiping session...');
     try {
         if (clearSessionHandler) await clearSessionHandler();
         if (sock) sock.logout();
@@ -156,7 +153,14 @@ bot.onText(/\/logout/, async (msg) => {
     }
 });
 
-// WhatsApp client connection
+// Helper: check if JID matches target
+function isTargetChat(jid) {
+    if (!targetNumber || !jid) return false;
+    const chatDigits = cleanDigits(jid.split('@')[0].split(':')[0]);
+    return chatDigits === targetNumber;
+}
+
+// WhatsApp Connection Logic
 async function connectWhatsApp() {
     try {
         const { state, saveCreds, clearSession } = await useMongoAuthState(sessionCollection);
@@ -182,80 +186,89 @@ async function connectWhatsApp() {
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
                 const isLoggedOut = statusCode === DisconnectReason.loggedOut;
 
+                console.log(`WhatsApp disconnected. Code: ${statusCode}, LoggedOut:${isLoggedOut}`);
+
                 if (isLoggedOut) {
                     await bot.sendMessage(
                         OWNER_CHAT_ID,
-                        '⚠️ *WhatsApp se Log Out ho gaya!*\nPurana session delete ho gaya hai. Dobara link karne ke liye `/pair 91XXXXXXXXXX` bhejein.',
+                        '⚠️ *WhatsApp Logged Out!*\nSession clear ho gaya hai. Dobara link karne ke liye `/pair <number>` bhejein.',
                         { parse_mode: 'Markdown' }
                     );
                     await clearSessionHandler();
                     sock = null;
                 } else {
-                    console.log('Reconnecting WhatsApp...');
                     setTimeout(connectWhatsApp, 5000);
                 }
             } else if (connection === 'open') {
+                console.log('WhatsApp connection live!');
                 await bot.sendMessage(
                     OWNER_CHAT_ID,
-                    `✅ *WhatsApp Connected Successfully!*\nLogged in as: \`${sock.user.id.split(':')[0]}\`\n\nAb \`/target 91XXXXXXXXXX\` bhej kar dost ka number set kar lein.`,
+                    `✅ *WhatsApp Connected Successfully!*\nLogged in as: \`${sock.user.id.split(':')[0]}\``,
                     { parse_mode: 'Markdown' }
                 );
             }
         });
 
-        // Messages forwarder
-        sock.ev.on('messages.upsert', async ({ messages, type }) => {
-            if (type !== 'notify') return;
-
+        // Incoming aur Outgoing dono messages handle karein
+        sock.ev.on('messages.upsert', async ({ messages }) => {
             for (const msg of messages) {
                 if (!msg.message) continue;
 
                 const remoteJid = msg.key.remoteJid;
-                if (!targetJid || remoteJid !== targetJid) continue;
+
+                // Target number match check (handles normal JIDs, device JIDs, and group sub-IDs)
+                if (!isTargetChat(remoteJid)) continue;
 
                 const isFromMe = msg.key.fromMe;
                 const senderTag = isFromMe ? '👤 *You*' : `💬 *Friend*`;
-                const m = msg.message;
+
+                // Unpack wrappers (Ephemeral, ViewOnce, etc.)
+                const m =
+                    msg.message?.ephemeralMessage?.message ||
+                    msg.message?.viewOnceMessage?.message ||
+                    msg.message?.viewOnceMessageV2?.message ||
+                    msg.message?.documentWithCaptionMessage?.message ||
+                    msg.message;
 
                 try {
-                    // Plain text
+                    // 1. Text message
                     const text = m.conversation || m.extendedTextMessage?.text;
                     if (text) {
-                        await bot.sendMessage(OWNER_CHAT_ID, `${senderTag}:\n${text}`, { parse_mode: 'Markdown' });
+                        await bot.sendMessage(OWNER_CHAT_ID, `${senderTag}:\n${text}`);
                         continue;
                     }
 
-                    // Photo
+                    // 2. Photo
                     if (m.imageMessage) {
                         const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
                         const caption = m.imageMessage.caption ? `${senderTag}:\n${m.imageMessage.caption}` : `${senderTag} sent a photo`;
-                        await bot.sendPhoto(OWNER_CHAT_ID, buffer, { caption, parse_mode: 'Markdown' });
+                        await bot.sendPhoto(OWNER_CHAT_ID, buffer, { caption });
                         continue;
                     }
 
-                    // Video
+                    // 3. Video
                     if (m.videoMessage) {
                         const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
                         const caption = m.videoMessage.caption ? `${senderTag}:\n${m.videoMessage.caption}` : `${senderTag} sent a video`;
-                        await bot.sendVideo(OWNER_CHAT_ID, buffer, { caption, parse_mode: 'Markdown' });
+                        await bot.sendVideo(OWNER_CHAT_ID, buffer, { caption });
                         continue;
                     }
 
-                    // Voice / Audio
+                    // 4. Voice note / Audio
                     if (m.audioMessage) {
                         const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
-                        await bot.sendVoice(OWNER_CHAT_ID, buffer, { caption: `${senderTag} (Audio/Voice)` });
+                        await bot.sendVoice(OWNER_CHAT_ID, buffer, { caption: `${senderTag} (Audio)` });
                         continue;
                     }
 
-                    // Sticker
+                    // 5. Sticker
                     if (m.stickerMessage) {
                         const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
                         await bot.sendDocument(OWNER_CHAT_ID, buffer, {}, { filename: 'sticker.webp', contentType: 'image/webp' });
                         continue;
                     }
 
-                    // Document
+                    // 6. Document
                     if (m.documentMessage) {
                         const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) });
                         const fileName = m.documentMessage.fileName || 'file';
@@ -263,7 +276,7 @@ async function connectWhatsApp() {
                         continue;
                     }
                 } catch (err) {
-                    console.error('Media download error:', err.message);
+                    console.error('Forwarding error:', err.message);
                 }
             }
         });
@@ -286,12 +299,12 @@ async function init() {
         settingsCollection = db.collection('bot_settings');
 
         const savedTarget = await settingsCollection.findOne({ _id: 'target_setting' });
-        if (savedTarget?.targetJid) {
-            targetJid = savedTarget.targetJid;
-            console.log(`Loaded saved target: ${targetJid}`);
+        if (savedTarget?.targetNumber) {
+            targetNumber = savedTarget.targetNumber;
+            console.log(`Loaded saved target: ${targetNumber}`);
         }
 
-        console.log('Starting WhatsApp Client...');
+        console.log('Starting WhatsApp Client on Render...');
         connectWhatsApp();
     } catch (e) {
         console.error('Database connection failed:', e);
