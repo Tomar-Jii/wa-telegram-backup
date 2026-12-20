@@ -1,84 +1,73 @@
-<div align="center">
+# WhatsApp to Telegram Backup Bot
 
-# ⚡ WhatsApp to Telegram Sync Bot
+Personal Node.js bot powered by Baileys, MongoDB Atlas, and the Telegram Bot API to back up messages and media from a selected WhatsApp chat to your private Telegram chat.
 
-**Real-time, cloud-resilient WhatsApp message & media sync bot powered by Baileys, MongoDB, and Telegram Bot API.**
+![Node.js](https://img.shields.io/badge/Node.js-v18+-68a063?style=flat&logo=node.js&logoColor=white)
+![Baileys](https://img.shields.io/badge/Baileys-v6.7+-25D366?style=flat&logo=whatsapp&logoColor=white)
+![Telegram](https://img.shields.io/badge/Telegram-Bot%20API-2CA5E0?style=flat&logo=telegram&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-Atlas-47A248?style=flat&logo=mongodb&logoColor=white)
+![Render](https://img.shields.io/badge/Deploy-Render-46E3B7?style=flat&logo=render&logoColor=white)
 
-![Node.js](https://img.shields.io/badge/Node.js-v18+-68a063?style=for-the-badge&logo=node.js&logoColor=white)
-![Baileys](https://img.shields.io/badge/Baileys-v6.7+-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)
-![Telegram](https://img.shields.io/badge/Telegram-Bot%20API-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-Atlas-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
-![Render](https://img.shields.io/badge/Deploy-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)
+## Overview
 
-</div>
+This personal utility syncs incoming and outgoing messages from a selected WhatsApp contact chat directly to your private Telegram chat in real time. It is designed for cloud hosting environments with ephemeral filesystems (such as Render's free tier) by keeping session credentials in MongoDB Atlas.
 
----
+> Built as a personal learning prototype with AI assistance.
 
-## 🌟 Overview
+## Key Features
 
-This bot syncs incoming and outgoing conversations of a specific WhatsApp target contact directly to your private Telegram chat in real time. Designed specifically for cloud hosting environments with ephemeral filesystems (like Render free-tier).
+- **Pairing-code login:** Link WhatsApp without terminal QR scanning by requesting an 8-digit pairing code inside Telegram with `/pair <number>`.
+- **Persistent cloud session:** Stores WhatsApp auth credentials in MongoDB Atlas so sessions survive server restarts.
+- **Configurable backup chat:** Select or clear the contact chat to back up on the fly using `/target` and `/untarget`.
+- **Media support:** Forwards plain text, photos, videos, voice notes/audio, documents, and stickers (`.webp`).
+- **Auto-reconnect:** Handles transient network disconnects and detects logged-out sessions.
+- **Health-check endpoint:** Includes a lightweight Express HTTP server for uptime checks.
 
-### ✨ Key Features
-- **Phone Number Pairing:** Zero QR-scanning required. Request an 8-digit pairing code directly inside Telegram using `/pair <number>`.
-- **Persistent Cloud Auth:** WhatsApp session credentials are encrypted and stored in MongoDB Atlas, preventing session loss on server restarts.
-- **Dynamic Targeting:** Set or remove monitored contacts on-the-fly via Telegram commands (`/target` / `/untarget`).
-- **Complete Media Support:** Syncs Plain Text, Photos, Videos, Voice Notes / Audios, Documents, and Stickers (`.webp`).
-- **Auto-Healing Connection:** Automatically handles network reconnects and detects forced logouts.
-- **Built-in HTTP Server:** Includes an Express health-check ping server ready for 24/7 uptime monitors.
+## Bot Commands
 
----
-
-## 🛠️ Bot Commands
+*(Command names match the existing bot handlers.)*
 
 | Command | Description |
 | :--- | :--- |
-| `/start` | Open the control panel and display available commands. |
-| `/pair <number>` | Request an official 8-digit WhatsApp linking code (with country code, e.g. `/pair 919876543210`). |
-| `/target <number>` | Set target phone number to sync messages from (e.g. `/target 919876543210`). |
-| `/untarget` | Remove active target and pause sync. |
-| `/status` | Check live WhatsApp connection state and currently monitored target. |
-| `/logout` | Wipe cloud session state to link a fresh number. |
+| `/start` | Open the control panel and list available commands. |
+| `/pair <number>` | Request an 8-digit WhatsApp pairing code (with country code, e.g. `/pair 919876543210`). |
+| `/target <number>` | Select the contact chat phone number to back up (e.g. `/target 919876543210`). |
+| `/untarget` | Clear the selected chat and pause backup sync. |
+| `/status` | Check the WhatsApp connection state and currently selected chat. |
+| `/logout` | Clear stored cloud session state to link a different number. |
 | `/reconnect` | Manually trigger a socket reconnection. |
 
----
+## Environment Variables
 
-## ⚙️ Environment Variables
-
-Configure these keys in your `.env` or cloud service provider dashboard:
+Set these variables in your `.env` file (local) or your hosting provider's dashboard:
 
 | Variable | Description | Example |
 | :--- | :--- | :--- |
-| `TELEGRAM_BOT_TOKEN` | Token provided by Telegram's `@BotFather` | `123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ` |
-| `OWNER_CHAT_ID` | Your numeric Telegram User ID (from `@userinfobot`) | `1234567890` |
+| `TELEGRAM_BOT_TOKEN` | Bot token from Telegram's `@BotFather` | `123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ` |
+| `OWNER_CHAT_ID` | Your numeric Telegram user ID (from `@userinfobot`) | `1234567890` |
 | `MONGO_URI` | MongoDB Atlas connection string | `mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority` |
-| `PORT` | Web server port (auto-set on Render) | `3000` |
+| `PORT` | HTTP server port (set automatically on Render) | `3000` |
 
----
+## Deployment on Render
 
-## 🚀 Deployment on Render
-
-1. **Fork or Push** this repository to your GitHub account.
-2. Log into [Render.com](https://render.com) and click **New +** $\rightarrow$ **Web Service**.
-3. Connect your GitHub repository.
-4. Set the build parameters:
+1. Fork or push this repository to your GitHub account.
+2. Open [Render.com](https://render.com) and click **New +** → **Web Service**.
+3. Connect this GitHub repository and configure:
    - **Environment:** `Node`
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
    - **Instance Type:** `Free`
-5. Go to the **Environment Variables** tab and enter `TELEGRAM_BOT_TOKEN`, `OWNER_CHAT_ID`, and `MONGO_URI`.
-6. Click **Deploy Web Service**.
+4. Add `TELEGRAM_BOT_TOKEN`, `OWNER_CHAT_ID`, and `MONGO_URI` in the **Environment Variables** tab.
+5. Click **Deploy Web Service**.
 
-> **Keep Alive (Free Tier):** Render puts free web services to sleep after 15 minutes of silence. Set up a free monitor at [Cron-Job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com) to ping your Render URL (`https://<your-service>.onrender.com/`) every 10 minutes.
+**Note on free-tier sleep:** Render free web services spin down after 15 minutes of inactivity. You can configure an external monitor such as [Cron-Job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com) to ping your service URL (`https://<your-service>.onrender.com/`) every 10 minutes.
 
----
+## Security & Privacy
 
-## 🔒 Security & Privacy
+- Commands are restricted strictly to the Telegram account matching `OWNER_CHAT_ID`; commands from other users are ignored.
+- Never commit `.env`, bot tokens, database credentials, or active WhatsApp auth files to version control.
+- Use this tool only to back up chats where you have permission to store copies of the messages and media.
 
-- Authorized strictly to the user matching `OWNER_CHAT_ID`. Other Telegram users attempting commands will be ignored.
-- Never commit `.env` or active auth caches to public version control.
+## Disclaimer
 
----
-
-## ⚠️ Disclaimer
-
-This project uses unofficial WhatsApp protocol wrappers. Use responsibly and in compliance with WhatsApp's Terms of Service.
+This project uses **Baileys**, an unofficial WhatsApp Web protocol library. Review and comply with WhatsApp's Terms of Service before using it—unofficial clients carry a risk of account restriction.
